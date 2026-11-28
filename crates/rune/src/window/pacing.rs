@@ -256,8 +256,10 @@ pub(crate) fn acquire_checked(surface: &wgpu::Surface, gpu: &Gpu, config: &wgpu:
         if let Err(missed) = status { meter.failed(missed); }
         match status {
             // A surface that won't take its configuration again is reported rather than
-            // panicking in wgpu's default error handler.
-            Err(Missed::Outdated) if reconfigures > 0 => {
+            // panicking in wgpu's default error handler. On Wayland/Vulkan a culled or
+            // DPMS-idled FIFO swapchain can also time out once all images are held by the
+            // compositor; reconfiguring recreates a fresh swapchain so it never wedges.
+            Err(Missed::Outdated | Missed::Timeout) if reconfigures > 0 => {
                 if let Err(error) = super::configure(surface, gpu, config) {
                     eprintln!("rune: a surface refused its configuration: {error}");
                     return Err(Missed::Unconfigured);

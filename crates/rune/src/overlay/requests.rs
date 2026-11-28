@@ -23,6 +23,7 @@ pub(super) struct Requests<T> {
     pub placement: Option<Option<crate::OverlayPlacement>>,
     pub display: Option<crate::DisplayTarget>,
     pub request_keys: bool,
+    pub release_keys: bool,
     /// Move to the display under the pointer now (`OverlayHandle::refollow_pointer`).
     pub refollow: bool,
     /// The latest show or hide wins.
@@ -42,7 +43,7 @@ pub(super) struct Requests<T> {
 impl<T> Default for Requests<T> {
     fn default() -> Self {
         Requests {
-            input: None, follow_pointer: None, placement: None, display: None, request_keys: false, refollow: false, visibility: None, edge: None,
+            input: None, follow_pointer: None, placement: None, display: None, request_keys: false, release_keys: false, refollow: false, visibility: None, edge: None,
             margin: None, align: None, size: None, macos_level: None, exclude_from_capture: None, xwayland_input: None, woken: false, updates: Vec::new(),
         }
     }

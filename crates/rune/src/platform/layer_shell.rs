@@ -30,7 +30,7 @@ use crate::runtime::Waker;
 use crate::{OverlayInput, OverlayOptions, OverlayPlacement};
 
 pub(crate) enum Input {
-    Move(f32, f32), Leave, Button(bool), Secondary(bool), Key(crate::KeyEvent), KeyUp(crate::KeyEvent),
+    Move(f32, f32), Leave, Button(bool), Secondary(bool), Wheel(f32, f32), Key(crate::KeyEvent), KeyUp(crate::KeyEvent),
     Physical(crate::PhysicalInput, Option<crate::KeyEvent>),
 }
 
@@ -56,6 +56,7 @@ struct State {
     surface: Option<WlSurface>,
     over: Over,
     keyboard_focus: bool,
+    pointer_sync_keys: Option<bool>,
     want_pointer: bool,
     want_keys: bool,
     capabilities: Option<wl_seat::Capability>,
@@ -121,15 +122,22 @@ impl Dispatch<WlPointer, ()> for State {
                 // Until the surface sets a cursor, the pointer keeps the one it arrived with.
                 let inside = state.surface.as_ref() == Some(&surface);
                 state.over = if inside { Over::Inside { serial, cursor: None } } else { Over::Outside };
-                if inside { state.input.push(Input::Move(surface_x as f32, surface_y as f32)); }
+                if inside {
+                    state.pointer_sync_keys = Some(true);
+                    state.input.push(Input::Move(surface_x as f32, surface_y as f32));
+                }
             }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } if state.over.inside() => state.input.push(Input::Move(surface_x as f32, surface_y as f32)),
             wl_pointer::Event::Leave { surface, .. } if state.surface.as_ref() == Some(&surface) => {
                 state.over = Over::Outside;
+                state.pointer_sync_keys = Some(false);
                 state.input.push(Input::Leave);
             }
             wl_pointer::Event::Button { button: 0x110, state: wayland_client::WEnum::Value(button), .. } if state.over.inside() => {
                 let pressed = button == wl_pointer::ButtonState::Pressed;
+                if pressed {
+                    state.pointer_sync_keys = Some(true);
+                }
                 state.input.push(Input::Button(pressed));
                 if pressed && let Some(xkb) = &state.xkb {
                     state.input.push(Input::Physical(crate::PhysicalInput::Modifiers(key_mods(xkb)), None));
@@ -138,6 +146,14 @@ impl Dispatch<WlPointer, ()> for State {
             // BTN_RIGHT: the secondary gesture, as a window's right button is.
             wl_pointer::Event::Button { button: 0x111, state: wayland_client::WEnum::Value(button), .. } if state.over.inside() => {
                 state.input.push(Input::Secondary(button == wl_pointer::ButtonState::Pressed));
+            }
+            wl_pointer::Event::Axis { axis: wayland_client::WEnum::Value(axis), value, .. } if state.over.inside() => {
+                let d = -(value as f32) * 2.4;
+                match axis {
+                    wl_pointer::Axis::VerticalScroll => state.input.push(Input::Wheel(0.0, d)),
+                    wl_pointer::Axis::HorizontalScroll => state.input.push(Input::Wheel(d, 0.0)),
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -167,17 +183,41 @@ impl Dispatch<WlKeyboard, ()> for State {
     fn event(state: &mut Self, _: &WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         use xkbcommon::xkb;
         match event {
-            wl_keyboard::Event::Enter { surface, .. } => state.set_keyboard_focus(state.surface.as_ref() == Some(&surface)),
+            wl_keyboard::Event::Enter { surface, .. } => {
+                let entered = state.surface.as_ref() == Some(&surface);
+                state.set_keyboard_focus(entered);
+            }
             wl_keyboard::Event::Leave { surface, .. } if state.surface.as_ref() == Some(&surface) => {
                 state.set_keyboard_focus(false);
                 state.input.push(Input::Physical(crate::PhysicalInput::FocusLost, None));
             }
             wl_keyboard::Event::Keymap { format: wayland_client::WEnum::Value(wl_keyboard::KeymapFormat::XkbV1), fd, size } => {
-                use std::io::Read;
-                let mut map = String::new();
-                if size <= 16 * 1024 * 1024 && std::fs::File::from(fd).take(u64::from(size)).read_to_string(&mut map).is_ok() {
-                    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-                    state.xkb = xkb::Keymap::new_from_string(&context, map.trim_end_matches('\0').to_owned(), xkb::KEYMAP_FORMAT_TEXT_V1, xkb::COMPILE_NO_FLAGS).map(|map| xkb::State::new(&map));
+                let len = size as usize;
+                if len > 0 && len <= 16 * 1024 * 1024 {
+                    unsafe {
+                        let ptr = libc::mmap(
+                            std::ptr::null_mut(),
+                            len,
+                            libc::PROT_READ,
+                            libc::MAP_PRIVATE,
+                            fd.as_raw_fd(),
+                            0,
+                        );
+                        if ptr != libc::MAP_FAILED {
+                            let bytes = std::slice::from_raw_parts(ptr as *const u8, len);
+                            if let Ok(map_str) = std::str::from_utf8(bytes) {
+                                let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+                                state.xkb = xkb::Keymap::new_from_string(
+                                    &context,
+                                    map_str.trim_end_matches('\0').to_owned(),
+                                    xkb::KEYMAP_FORMAT_TEXT_V1,
+                                    xkb::COMPILE_NO_FLAGS,
+                                )
+                                .map(|map| xkb::State::new(&map));
+                            }
+                            libc::munmap(ptr, len);
+                        }
+                    }
                 }
             }
             wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => {
@@ -372,6 +412,7 @@ pub(crate) struct LayerSurface {
     registry: WlRegistry,
     seat_global: Option<(u32, u32)>,
     regions: std::cell::RefCell<Option<Vec<[i32; 4]>>>,
+    keys_enabled: std::cell::Cell<bool>,
     compositor: WlCompositor,
     output: Option<WlOutput>,
     seat: Option<WlSeat>,
@@ -418,7 +459,7 @@ impl LayerSurface {
         let shapes = globals.bind::<WpCursorShapeManagerV1, _, _>(&qh, 1..=1, ()).ok();
         let state = State { surface: Some(surface.clone()), want_pointer, want_keys, shapes, ..State::default() };
         let watch = wake.map(|wake| Watch::spawn(conn.backend().poll_fd().as_raw_fd(), wake));
-        let mut this = LayerSurface { registry, seat_global, regions: std::cell::RefCell::new(Some(Vec::new())), compositor, output, seat, options: options.clone(), queue, state, layer, surface, display: display.display, watch };
+        let mut this = LayerSurface { registry, seat_global, regions: std::cell::RefCell::new(Some(Vec::new())), keys_enabled: std::cell::Cell::new(false), compositor, output, seat, options: options.clone(), queue, state, layer, surface, display: display.display, watch };
         this.place(at);
         this.surface.commit();
         while !this.state.readiness.configured() {
@@ -500,8 +541,16 @@ impl LayerSurface {
     }
 
     pub fn request_keys(&self) -> bool {
-        if self.layer.version() < 4 { return false; }
-        self.layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        self.keys_enabled.set(true);
+        self.layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        self.surface.commit();
+        let _ = self.queue.flush();
+        true
+    }
+
+    pub fn release_keys(&self) -> bool {
+        self.keys_enabled.set(false);
+        self.layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         self.surface.commit();
         let _ = self.queue.flush();
         true
@@ -559,6 +608,17 @@ impl LayerSurface {
 
     fn turn(&mut self) {
         let _ = self.queue.dispatch_pending(&mut self.state);
+        if let Some(pointer_inside) = self.state.pointer_sync_keys.take() {
+            let mode = if self.keys_enabled.get() {
+                KeyboardInteractivity::Exclusive
+            } else if pointer_inside {
+                KeyboardInteractivity::OnDemand
+            } else {
+                KeyboardInteractivity::None
+            };
+            self.layer.set_keyboard_interactivity(mode);
+            self.surface.commit();
+        }
         let _ = self.queue.flush();
         if let Some(watch) = &self.watch { watch.turned(); }
     }

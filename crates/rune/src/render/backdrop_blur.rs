@@ -7,7 +7,7 @@
 use super::*;
 
 /// Backdrop-blurred elements per frame. Elements past this many draw only their fill.
-pub const MAX_BACKDROP_BLURS: usize = 4;
+pub const MAX_BACKDROP_BLURS: usize = 8;
 
 /// Pyramid levels below the backdrop, the first at half resolution.
 const MIPS: u32 = 7;

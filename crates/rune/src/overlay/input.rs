@@ -472,5 +472,8 @@ impl<T: 'static> Overlay<T> {
         #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
         if requests.request_keys && self.presence.shown() && self.options.keys == KeyPolicy::OnDemand
             && let Some(Live { backing: Backing::Layer(layer), .. }) = self.surface.live() { layer.request_keys(); }
+        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
+        if requests.release_keys && self.presence.shown() && self.options.keys == KeyPolicy::OnDemand
+            && let Some(Live { backing: Backing::Layer(layer), .. }) = self.surface.live() { layer.release_keys(); }
     }
 }

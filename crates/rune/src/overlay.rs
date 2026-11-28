@@ -156,7 +156,10 @@ impl<T: 'static> OverlayHandle<T> {
     pub fn set_display(&self, display: DisplayTarget) { self.request(|q| q.display = Some(display)); }
 
     /// Request keyboard focus without application activation, where supported.
-    pub fn request_keys(&self) { self.request(|q| q.request_keys = true); }
+    pub fn request_keys(&self) { self.request(|q| { q.request_keys = true; q.release_keys = false; }); }
+
+    /// Release keyboard focus from an overlay surface back to the underlying window.
+    pub fn release_keys(&self) { self.request(|q| { q.release_keys = true; q.request_keys = false; }); }
 
     /// macOS panel CGWindowID for an explicit ScreenCaptureKit exclusion filter. Available
     /// at native creation (see `on_created`/`prewarm`); a new one with each window made.

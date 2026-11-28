@@ -150,6 +150,7 @@ impl<S: 'static> Host<S> {
         #[cfg(target_os = "macos")]
         let launch_drawables = LaunchDrawables::cap(&mut config);
         if self.options.transparent {
+            eprintln!("RUNE TRANSPARENT WINDOW: translucent = {:?}, caps = {:?}", translucent, surface.get_capabilities(adapter).alpha_modes);
             config.alpha_mode = translucent.unwrap_or_else(|| {
                 eprintln!("transparency unavailable for {}; using an opaque window", self.native_handle.key());
                 wgpu::CompositeAlphaMode::Opaque

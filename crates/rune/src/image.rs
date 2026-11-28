@@ -505,18 +505,37 @@ mod freedesktop {
         // (effective pixel size, path); scalable sorts as "any size".
         let mut found: Vec<(Option<u32>, PathBuf)> = Vec::new();
         for dir in data_dirs {
-            let Ok(sizes) = std::fs::read_dir(dir.join("icons/hicolor")) else { continue };
-            for size in sizes.flatten() {
-                let label = size.file_name().to_string_lossy().into_owned();
-                let effective = if label == "scalable" { None } else {
-                    let (dims, scale) = label.split_once('@').unwrap_or((&label, "1"));
-                    let size = dims.split_once('x').and_then(|(w, _)| w.parse::<u32>().ok());
-                    let Some(n) = size.zip(scale.parse::<u32>().ok()).map(|(w, s)| w * s.max(1)) else { continue };
-                    Some(n)
-                };
-                for ext in ["png", "svg"] {
-                    let file = size.path().join("apps").join(format!("{name}.{ext}"));
-                    if file.is_file() { found.push((effective, file)); }
+            for theme in ["hicolor", "breeze-dark", "breeze", "Adwaita", "oxygen", "oxygen/base"] {
+                let theme_root = dir.join("icons").join(theme);
+                let Ok(sizes) = std::fs::read_dir(&theme_root) else { continue };
+                for size in sizes.flatten() {
+                    let label = size.file_name().to_string_lossy().into_owned();
+                    let sub_path = size.path();
+                    if matches!(label.as_str(), "apps" | "preferences" | "devices" | "places" | "categories" | "mimetypes") {
+                        if let Ok(sub_sizes) = std::fs::read_dir(&sub_path) {
+                            for bsz in sub_sizes.flatten() {
+                                let blabel = bsz.file_name().to_string_lossy().into_owned();
+                                let eff = blabel.parse::<u32>().ok();
+                                for ext in ["svg", "png"] {
+                                    let file = bsz.path().join(format!("{name}.{ext}"));
+                                    if file.is_file() { found.push((eff, file)); }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let effective = if label == "scalable" { None } else {
+                        let (dims, scale) = label.split_once('@').unwrap_or((&label, "1"));
+                        let size_n = dims.split_once('x').and_then(|(w, _)| w.parse::<u32>().ok()).or_else(|| dims.parse::<u32>().ok());
+                        let Some(n) = size_n.zip(scale.parse::<u32>().ok()).map(|(w, s)| w * s.max(1)) else { continue };
+                        Some(n)
+                    };
+                    for cat in ["apps", "preferences", "devices", "places", "categories", "mimetypes"] {
+                        for ext in ["png", "svg"] {
+                            let file = sub_path.join(cat).join(format!("{name}.{ext}"));
+                            if file.is_file() { found.push((effective, file)); }
+                        }
+                    }
                 }
             }
         }
