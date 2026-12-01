@@ -451,11 +451,13 @@ impl LayerSurface {
         let region = compositor.create_region(&qh, ());
         surface.set_input_region(Some(&region));
         region.destroy();
-        // Preserve existing overlay-layer semantics. There is no layer above Overlay;
-        // relative ordering of peers is compositor policy, unlike AppKit's numeric levels.
-        let layer = shell.get_layer_surface(&surface, output.as_ref(), Layer::Overlay, namespace.to_owned(), &qh, ());
+        let (wlr_layer, excl_zone) = match options.level {
+            crate::OverlayLevel::Background => (Layer::Background, -1),
+            _ => (Layer::Overlay, 0),
+        };
+        let layer = shell.get_layer_surface(&surface, output.as_ref(), wlr_layer, namespace.to_owned(), &qh, ());
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.set_exclusive_zone(0);
+        layer.set_exclusive_zone(excl_zone);
         let shapes = globals.bind::<WpCursorShapeManagerV1, _, _>(&qh, 1..=1, ()).ok();
         let state = State { surface: Some(surface.clone()), want_pointer, want_keys, shapes, ..State::default() };
         let watch = wake.map(|wake| Watch::spawn(conn.backend().poll_fd().as_raw_fd(), wake));

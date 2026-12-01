@@ -63,6 +63,8 @@ pub enum OverlayPlacement {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverlayLevel {
+    /// Desktop background layer (`zwlr_layer_shell_v1::Layer::Background`).
+    Background,
     #[default]
     Status,
     AboveStatus,

@@ -204,7 +204,7 @@ impl Panel {
             );
         }
         let native = crate::MacWindowOptions::default().shadow(false)
-            .level(match options.level { OverlayLevel::Status => 25, OverlayLevel::AboveStatus => 26, OverlayLevel::AboveOverlays => 27 });
+            .level(match options.level { OverlayLevel::Background => -2147483623, OverlayLevel::Status => 25, OverlayLevel::AboveStatus => 26, OverlayLevel::AboveOverlays => 27 });
         configure_native(&panel, &native);
         if ordinary {
             panel.setTitle(&ns_window.title());
