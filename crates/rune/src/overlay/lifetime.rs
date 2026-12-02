@@ -366,19 +366,23 @@ impl<T: 'static> Overlay<T> {
     /// screen-sized panels that join every Space empty Mission Control's Space thumbnails.
     /// There the window goes too, and the next show makes a new one.
     pub(super) fn park(&mut self) {
-        if !matches!(self.surface.live().map(|l| &l.backing), Some(Backing::Window(_))) { return; }
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        self.release();
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        {
-            let Some(Live { alpha, surface, backing, .. }) = self.surface.take_live() else { return };
-            // The surface goes before the device that made it and the window it draws into.
-            drop(alpha);
-            drop(surface);
-            self.surface.park(backing);
+        if let Some(live) = self.surface.live() {
+            if !matches!(&live.backing, Backing::Window(_)) {
+                return;
+            }
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            self.release();
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            {
+                let Some(Live { alpha, surface, backing, .. }) = self.surface.take_live() else { return };
+                // The surface goes before the device that made it and the window it draws into.
+                drop(alpha);
+                drop(surface);
+                self.surface.park(backing);
+            }
         }
         // The device goes to the next surface rather than with this one; one another
-        // surface still draws with stays there.
+        // surface still draws with stays there. When Arc::try_unwrap fails, `renderer` still drops.
         if let (Some(gpu), Some(renderer)) = (self.gpu.take(), self.renderer.take()) && let Ok(gpu) = Arc::try_unwrap(gpu) {
             crate::render::park_gpu(gpu, renderer);
         }
